@@ -8,12 +8,16 @@ import { ensureRelevantTelkomArticles } from "@/lib/telkom-articles";
 const DEFAULT_MAX_CHECKS = 100;
 const DEFAULT_MATCH_TARGET = 40;
 const DEFAULT_RESULTS_PER_QUERY = 10;
+const DEFAULT_INSPECT_CONCURRENCY = 6;
 
 function getSearchLimits() {
   return {
     maxChecks: Number(process.env.SEARCH_MAX_CHECKS || DEFAULT_MAX_CHECKS),
     matchTarget: Number(process.env.SEARCH_MATCH_TARGET || DEFAULT_MATCH_TARGET),
-    resultsPerQuery: Number(process.env.SEARCH_RESULTS_PER_QUERY || DEFAULT_RESULTS_PER_QUERY)
+    resultsPerQuery: Number(process.env.SEARCH_RESULTS_PER_QUERY || DEFAULT_RESULTS_PER_QUERY),
+    inspectConcurrency: Number(
+      process.env.SEARCH_INSPECT_CONCURRENCY || DEFAULT_INSPECT_CONCURRENCY
+    )
   };
 }
 
@@ -58,12 +62,95 @@ export async function runSearchJob(jobId: string) {
   if (!job) return;
 
   const limits = getSearchLimits();
-  const queries = buildCandidateQueries(job.project.keyword, job.project.targetDomain);
+  const projectId = job.projectId;
+  const project = job.project;
+  const queries = buildCandidateQueries(project.keyword, project.targetDomain);
   const seenUrls = new Set<string>();
   let totalFound = 0;
   let checkedCount = 0;
   let matchedCount = 0;
   let rejectedCount = 0;
+
+  async function processResult(result: { title?: string; link?: string; snippet?: string }, query: string) {
+    if (!result.link) return;
+
+    const inspected = await inspectPage(result.link).catch(() => ({
+      hasCommentForm: false,
+      hasWebsiteField: false,
+      title: result.title || result.link || "",
+      summary: result.snippet || ""
+    }));
+
+    checkedCount += 1;
+
+    if (!inspected.hasCommentForm || !inspected.hasWebsiteField) {
+      rejectedCount += 1;
+      await updateJob(jobId, {
+        totalFound,
+        checkedCount,
+        matchedCount,
+        rejectedCount,
+        progress: Math.min(95, Math.round((checkedCount / limits.maxChecks) * 100)),
+        message: `${rejectedCount} ditolak, ${matchedCount} kandidat valid.`
+      });
+      return;
+    }
+
+    await prisma.candidateWebsite.upsert({
+      where: {
+          projectId_url: {
+          projectId,
+          url: result.link
+        }
+      },
+      update: {
+        title: inspected.title || result.title || result.link,
+        snippet: inspected.summary || result.snippet || "",
+        hasCommentForm: true,
+        hasWebsiteField: true,
+        searchQuery: query
+      },
+      create: {
+        projectId,
+        title: inspected.title || result.title || result.link,
+        url: result.link,
+        domain: extractDomainLabel(result.link),
+        snippet: inspected.summary || result.snippet || "",
+        hasCommentForm: true,
+        hasWebsiteField: true,
+        searchQuery: query
+      }
+    });
+
+    matchedCount += 1;
+    await updateJob(jobId, {
+      totalFound,
+      checkedCount,
+      matchedCount,
+      rejectedCount,
+      progress: Math.min(95, Math.round((checkedCount / limits.maxChecks) * 100)),
+      message: `${matchedCount} kandidat valid ditemukan dari ${checkedCount} URL yang dicek.`
+    });
+  }
+
+  async function runWithConcurrency(
+    items: { title?: string; link?: string; snippet?: string }[],
+    query: string
+  ) {
+    let cursor = 0;
+    const workerCount = Math.max(1, Math.min(limits.inspectConcurrency, items.length));
+
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (cursor < items.length) {
+          if (checkedCount >= limits.maxChecks || matchedCount >= limits.matchTarget) return;
+          const currentIndex = cursor;
+          cursor += 1;
+          await processResult(items[currentIndex], query);
+        }
+      })
+    );
+  }
 
   await updateJob(jobId, {
     status: "running",
@@ -82,6 +169,7 @@ export async function runSearchJob(jobId: string) {
       });
 
       const results = await serperSearch(query, limits.resultsPerQuery);
+      const uniqueResults = [];
 
       for (const result of results) {
         if (!result.link || seenUrls.has(result.link)) continue;
@@ -89,72 +177,21 @@ export async function runSearchJob(jobId: string) {
 
         seenUrls.add(result.link);
         totalFound += 1;
-        checkedCount += 1;
+        uniqueResults.push(result);
+      }
 
+      if (uniqueResults.length > 0) {
         await updateJob(jobId, {
           totalFound,
           checkedCount,
           matchedCount,
           rejectedCount,
-          progress: Math.min(95, Math.round((checkedCount / limits.maxChecks) * 100)),
-          message: `Mengecek ${checkedCount}/${limits.maxChecks}: ${result.link}`
+          message: `Mengecek ${uniqueResults.length} URL dari query ${queryIndex + 1}/${queries.length} dengan ${limits.inspectConcurrency} worker.`
         });
 
-        const inspected = await inspectPage(result.link).catch(() => ({
-          hasCommentForm: false,
-          hasWebsiteField: false,
-          title: result.title || result.link,
-          summary: result.snippet || ""
-        }));
-
-        if (!inspected.hasCommentForm || !inspected.hasWebsiteField) {
-          rejectedCount += 1;
-          await updateJob(jobId, {
-            rejectedCount,
-            message: `${rejectedCount} ditolak, ${matchedCount} kandidat valid.`
-          });
-          continue;
-        }
-
-        await prisma.candidateWebsite.upsert({
-          where: {
-            projectId_url: {
-              projectId: job.projectId,
-              url: result.link
-            }
-          },
-          update: {
-            title: inspected.title || result.title || result.link,
-            snippet: inspected.summary || result.snippet || "",
-            hasCommentForm: true,
-            hasWebsiteField: true,
-            searchQuery: query
-          },
-          create: {
-            projectId: job.projectId,
-            title: inspected.title || result.title || result.link,
-            url: result.link,
-            domain: extractDomainLabel(result.link),
-            snippet: inspected.summary || result.snippet || "",
-            hasCommentForm: true,
-            hasWebsiteField: true,
-            searchQuery: query
-          }
-        });
-
-        matchedCount += 1;
-        await updateJob(jobId, {
-          matchedCount,
-          message: `${matchedCount} kandidat valid ditemukan dari ${checkedCount} URL yang dicek.`
-        });
+        await runWithConcurrency(uniqueResults, query);
       }
     }
-
-    await ensureRelevantTelkomArticles({
-      projectId: job.projectId,
-      keyword: job.project.keyword,
-      context: "pencarian awal project"
-    }).catch(() => []);
 
     await updateJob(jobId, {
       status: "completed",
@@ -165,6 +202,12 @@ export async function runSearchJob(jobId: string) {
       rejectedCount,
       message: `Selesai. ${totalFound} URL ditemukan, ${checkedCount} dicek, ${matchedCount} valid, ${rejectedCount} ditolak.`
     });
+
+    void ensureRelevantTelkomArticles({
+      projectId,
+      keyword: project.keyword,
+      context: "pencarian awal project"
+    }).catch(() => []);
   } catch (error) {
     await updateJob(jobId, {
       status: "failed",

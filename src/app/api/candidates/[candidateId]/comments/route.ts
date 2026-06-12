@@ -57,7 +57,7 @@ export async function POST(
     keyword: candidate.project.keyword,
     candidateUrl: candidate.url,
     candidateTitle: candidate.title,
-    userWebsiteUrl: candidate.project.userWebsiteUrl,
+    userWebsiteUrl: telkomArticle ? candidate.project.userWebsiteUrl : "",
     telkomTitle: telkomArticle?.title,
     telkomUrl: telkomArticle?.url,
     telkomSummary: telkomArticle?.summary
@@ -66,10 +66,12 @@ export async function POST(
   const comment = await prisma.generatedComment.create({
     data: {
       candidateWebsiteId: candidate.id,
-      telkomArticleId: telkomArticle?.id,
+      telkomArticleId: telkomArticle?.id ?? null,
       generatedComment: generated.generatedComment,
       suggestedAnchorText: generated.suggestedAnchorText,
-      ethicalNote: generated.ethicalNote
+      ethicalNote: telkomArticle
+        ? generated.ethicalNote
+        : "Tidak ada artikel Telkom yang cukup relevan untuk kandidat ini. Komentar dibuat tanpa memaksakan backlink."
     },
     include: {
       telkomArticle: true

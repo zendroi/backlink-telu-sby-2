@@ -18,6 +18,15 @@ const WEBSITE_FIELD_TERMS = [
   "alamat web"
 ];
 
+const DEFAULT_INSPECT_TIMEOUT_MS = 7000;
+
+function getInspectTimeoutMs() {
+  const configured = Number(process.env.PAGE_INSPECT_TIMEOUT_MS || DEFAULT_INSPECT_TIMEOUT_MS);
+  return Number.isFinite(configured) && configured > 0
+    ? configured
+    : DEFAULT_INSPECT_TIMEOUT_MS;
+}
+
 export type PageInspection = {
   hasCommentForm: boolean;
   hasWebsiteField: boolean;
@@ -28,9 +37,10 @@ export type PageInspection = {
 export async function inspectPage(url: string): Promise<PageInspection> {
   const response = await fetch(url, {
     headers: {
+      Accept: "text/html,application/xhtml+xml",
       "User-Agent": "AIBacklinkAssistant/1.0"
     },
-    signal: AbortSignal.timeout(15000)
+    signal: AbortSignal.timeout(getInspectTimeoutMs())
   });
 
   if (!response.ok) {

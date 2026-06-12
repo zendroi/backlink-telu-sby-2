@@ -48,6 +48,70 @@ const SEARCH_STOPWORDS = new Set([
   "website"
 ]);
 
+const TELKOM_TOPIC_EXPANSIONS = [
+  {
+    patterns: ["tensorflow", "keras", "deep learning", "neural network", "neural"],
+    queries: [
+      "machine learning AI",
+      "deep learning artificial intelligence",
+      "data science machine learning",
+      "python machine learning",
+      "kecerdasan buatan machine learning"
+    ]
+  },
+  {
+    patterns: ["artificial intelligence", "kecerdasan buatan", "machine learning", "ai "],
+    queries: [
+      "artificial intelligence machine learning",
+      "kecerdasan buatan penerapan AI",
+      "machine learning data science",
+      "teknologi AI"
+    ]
+  },
+  {
+    patterns: ["regression", "regresi", "linear regression", "predictive"],
+    queries: [
+      "data science machine learning",
+      "predictive analytics data science",
+      "analisis data machine learning",
+      "statistika data science"
+    ]
+  },
+  {
+    patterns: ["naive bayes", "classification", "klasifikasi", "classifier"],
+    queries: [
+      "machine learning data mining",
+      "klasifikasi data science",
+      "artificial intelligence data science",
+      "algoritma machine learning"
+    ]
+  },
+  {
+    patterns: ["programming language", "bahasa pemrograman", "python", "developer"],
+    queries: [
+      "software engineering artificial intelligence",
+      "bahasa pemrograman AI",
+      "informatika machine learning",
+      "python data science"
+    ]
+  }
+];
+
+function getTelkomExpandedQueries(keyword: string, context: string) {
+  const haystack = ` ${keyword} ${context} `.toLowerCase();
+  const expansions = new Set<string>();
+
+  for (const group of TELKOM_TOPIC_EXPANSIONS) {
+    if (group.patterns.some((pattern) => haystack.includes(pattern))) {
+      for (const query of group.queries) {
+        expansions.add(query);
+      }
+    }
+  }
+
+  return [...expansions];
+}
+
 function extractContextTerms(context: string) {
   const withoutUrls = context.replace(/https?:\/\/\S+/gi, " ");
   const terms = withoutUrls
@@ -71,10 +135,13 @@ function extractContextTerms(context: string) {
 
 export function buildTelkomQueries(keyword: string, context = "") {
   const focusTerms = extractContextTerms(context);
+  const expandedQueries = getTelkomExpandedQueries(keyword, context);
   const queries = [
     focusTerms ? `${focusTerms} site:surabaya.telkomuniversity.ac.id` : "",
     focusTerms ? `${keyword} ${focusTerms} site:surabaya.telkomuniversity.ac.id` : "",
     `${keyword} site:surabaya.telkomuniversity.ac.id`,
+    ...expandedQueries.map((query) => `${query} site:surabaya.telkomuniversity.ac.id`),
+    ...expandedQueries.map((query) => `${keyword} ${query} site:surabaya.telkomuniversity.ac.id`),
     `${keyword} "Universitas Telkom Surabaya"`,
     `${keyword} "Telkom University Surabaya"`
   ].filter(Boolean);
@@ -140,15 +207,15 @@ export async function searchCandidateWebsites(
 export async function searchTelkomArticles(
   keyword: string,
   context = "",
-  limit = 5
+  limit = 24
 ) {
   const queries = buildTelkomQueries(keyword, context);
   const seen = new Set<string>();
   const results: SearchResult[] = [];
+  const perQueryLimit = Math.min(6, Math.max(3, Math.ceil(limit / 4)));
 
   for (const query of queries) {
-    if (results.length >= limit) break;
-    const items = await serperSearch(query, limit);
+    const items = await serperSearch(query, perQueryLimit);
     for (const item of items) {
       if (!item.link || seen.has(item.link)) continue;
       seen.add(item.link);
@@ -160,6 +227,7 @@ export async function searchTelkomArticles(
       });
       if (results.length >= limit) break;
     }
+    if (results.length >= limit) break;
   }
 
   return results;

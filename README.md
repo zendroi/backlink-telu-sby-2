@@ -45,9 +45,28 @@ SERPER_API_KEY="..."
 SEARCH_RESULTS_PER_QUERY=10
 SEARCH_MAX_CHECKS=100
 SEARCH_MATCH_TARGET=40
+SEARCH_INSPECT_CONCURRENCY=6
+PAGE_INSPECT_TIMEOUT_MS=7000
+TELKOM_RELEVANCE_MIN_SCORE=8
+TELKOM_BEST_EFFORT_MIN_SCORE=5
+TELKOM_LIVE_SEARCH_RESULTS=30
+TELKOM_SEED_MIN_LIVE_RESULTS=5
+TELKOM_ARTICLE_INSPECT_LIMIT=4
 OPENAI_API_KEY="..."
 OPENAI_MODEL="gpt-4.1-mini"
+AI_PRIMARY_PROVIDER="openai"
 ```
+
+Catatan performa:
+
+- `SEARCH_MAX_CHECKS` menentukan jumlah maksimal URL yang benar-benar dicek.
+- `SEARCH_MATCH_TARGET` menentukan target kandidat valid sebelum pencarian berhenti.
+- `SEARCH_INSPECT_CONCURRENCY` menentukan jumlah halaman yang dicek bersamaan.
+- `PAGE_INSPECT_TIMEOUT_MS` menentukan batas tunggu per halaman. Semakin besar, makin teliti tapi bisa lebih lambat.
+- `TELKOM_RELEVANCE_MIN_SCORE` dan `TELKOM_BEST_EFFORT_MIN_SCORE` mengatur seberapa ketat artikel Telkom dipilih.
+- `TELKOM_LIVE_SEARCH_RESULTS` mengatur jumlah kandidat artikel Telkom dari Search API sebelum fallback.
+- `TELKOM_SEED_MIN_LIVE_RESULTS` mengatur kapan cadangan artikel resmi dipakai.
+- `TELKOM_ARTICLE_INSPECT_LIMIT` membatasi berapa artikel Telkom yang dibuka penuh saat generate komentar.
 
 ## Struktur
 

@@ -4,6 +4,7 @@ import { NotesForm } from "@/components/notes-form";
 import { AppShell } from "@/components/shell";
 import { StatusBadge } from "@/components/status-badge";
 import { prisma } from "@/lib/prisma";
+import { rankTelkomArticles } from "@/lib/telkom-articles";
 
 export default async function CandidatePage({
   params
@@ -17,7 +18,19 @@ export default async function CandidatePage({
   const candidate = await prisma.candidateWebsite.findUnique({
     where: { id },
     include: {
-      project: true,
+      project: {
+        include: {
+          articles: {
+            include: {
+              _count: {
+                select: { comments: true }
+              }
+            },
+            orderBy: { updatedAt: "desc" },
+            take: 8
+          }
+        }
+      },
       comments: {
         orderBy: { createdAt: "desc" },
         include: { telkomArticle: true }
@@ -26,6 +39,20 @@ export default async function CandidatePage({
   });
 
   if (!candidate) notFound();
+
+  const telkomContext = [
+    candidate.project.keyword,
+    candidate.title,
+    candidate.snippet,
+    candidate.url
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const rankedTelkomArticles = rankTelkomArticles(
+    candidate.project.articles,
+    candidate.project.keyword,
+    telkomContext
+  ).slice(0, 6);
 
   return (
     <AppShell>
@@ -68,6 +95,52 @@ export default async function CandidatePage({
           <NotesForm candidateId={candidate.id} initialNotes={candidate.notes || ""} />
         </section>
 
+        <section className="card grid gap-4 p-5">
+          <div>
+            <h2 className="text-xl font-black">Rekomendasi artikel Telkom</h2>
+            <p className="mt-1 text-sm text-muted">
+              Artikel hanya dipakai jika berasal dari domain resmi dan cukup relevan dengan kandidat.
+            </p>
+          </div>
+          {rankedTelkomArticles.length > 0 ? (
+            <div className="grid gap-3">
+              {rankedTelkomArticles.map((article) => (
+                <div className="grid gap-2 border-t border-slate-200 pt-3" key={article.id}>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a className="font-black text-brand" href={article.url} target="_blank">
+                      {article.title}
+                    </a>
+                    <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-black text-slate-600">
+                      {article.isSeedArticle ? "Cadangan resmi" : "Live search"}
+                    </span>
+                    <span
+                      className={
+                        article.meetsThreshold
+                          ? "rounded-full bg-emerald-50 px-3 py-1 text-xs font-black text-emerald-700"
+                          : "rounded-full bg-amber-50 px-3 py-1 text-xs font-black text-amber-700"
+                      }
+                    >
+                      {article.meetsThreshold ? "Lolos relevansi" : "Belum cukup relevan"}
+                    </span>
+                    <span className="text-xs text-muted">Skor {article.relevanceScore}</span>
+                  </div>
+                  <p className="text-sm text-muted">{article.summary}</p>
+                  {article.matchedTerms.length > 0 && (
+                    <p className="text-xs text-muted">
+                      Kata yang cocok: {article.matchedTerms.join(", ")}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="rounded-lg bg-slate-50 p-4 text-sm text-muted">
+              Belum ada artikel Telkom tersimpan untuk kandidat ini. Klik Generate Komentar untuk mencari artikel
+              resmi yang paling relevan terlebih dahulu.
+            </p>
+          )}
+        </section>
+
         <section className="grid gap-3">
           <h2 className="text-xl font-black">Riwayat komentar AI</h2>
           {candidate.comments.map((comment) => (
@@ -83,6 +156,11 @@ export default async function CandidatePage({
                     <a className="text-brand" href={comment.telkomArticle.url} target="_blank">
                       {comment.telkomArticle.title}
                     </a>
+                  </p>
+                )}
+                {!comment.telkomArticle && (
+                  <p>
+                    <strong>Artikel Telkom:</strong> Tidak dipakai karena belum ada artikel resmi yang cukup relevan.
                   </p>
                 )}
                 <p>
